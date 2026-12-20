@@ -14,6 +14,7 @@ WA_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 SESSIONS: dict[str, list[str]] = {}
+MODELS_TO_TRY = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
 SYSTEM_PROMPT = """
 You are the friendly order assistant for Dazzle Frosting Studio (Madurai).
@@ -41,15 +42,23 @@ def generate_order_reply(session_id: str, user_message: str) -> str:
     history = SESSIONS.setdefault(session_id, [])
     history.append(f"Customer: {user_message}")
     recent_turns = "\n".join(history[-10:])
-
     prompt = f"{SYSTEM_PROMPT}\n\nConversation:\n{recent_turns}\nAssistant:"
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-    )
-    reply_text = (response.text or "").strip()
-    history.append(f"Assistant: {reply_text}")
-    return reply_text
+
+    last_error = None
+    for model_name in MODELS_TO_TRY:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+            )
+            reply_text = (response.text or "").strip()
+            if reply_text:
+                history.append(f"Assistant: {reply_text}")
+                return reply_text
+        except Exception as exc:
+            last_error = exc
+
+    raise RuntimeError(f"All Gemini models failed: {last_error}")
 
 
 def send_whatsapp_message(to_number: str, text: str):
