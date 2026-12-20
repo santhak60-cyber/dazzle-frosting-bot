@@ -44,7 +44,7 @@ def generate_order_reply(session_id: str, user_message: str) -> str:
 
     prompt = f"{SYSTEM_PROMPT}\n\nConversation:\n{recent_turns}\nAssistant:"
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt,
     )
     reply_text = (response.text or "").strip()
