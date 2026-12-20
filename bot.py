@@ -1,15 +1,17 @@
 import os
 import requests
 from fastapi import FastAPI, Query, Response
-from google import genai
 from pydantic import BaseModel
+from google import genai
 
 app = FastAPI()
-client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "dazzle_verify_123")
 WA_ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN")
 WA_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
+
+client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 SESSIONS: dict[str, list[str]] = {}
 
@@ -33,6 +35,9 @@ class ChatRequest(BaseModel):
 
 
 def generate_order_reply(session_id: str, user_message: str) -> str:
+    if not client:
+        return "ERROR: GEMINI_API_KEY is not set in Render Environment variables."
+
     history = SESSIONS.setdefault(session_id, [])
     history.append(f"Customer: {user_message}")
     recent_turns = "\n".join(history[-10:])
@@ -49,6 +54,7 @@ def generate_order_reply(session_id: str, user_message: str) -> str:
 
 def send_whatsapp_message(to_number: str, text: str):
     if not WA_ACCESS_TOKEN or not WA_PHONE_NUMBER_ID:
+        print("WhatsApp credentials missing; skipping outbound send.")
         return
     url = f"https://graph.facebook.com/v22.0/{WA_PHONE_NUMBER_ID}/messages"
     headers = {
@@ -61,18 +67,37 @@ def send_whatsapp_message(to_number: str, text: str):
         "type": "text",
         "text": {"body": text},
     }
-    requests.post(url, json=payload, headers=headers, timeout=15)
+    resp = requests.post(url, json=payload, headers=headers, timeout=15)
+    print("WhatsApp API response:", resp.status_code, resp.text)
+
+
+@app.get("/")
+def root():
+    return {
+        "status": "running",
+        "bakery": "Dazzle Frosting Studio",
+        "endpoints": ["/health", "/chat", "/webhook"],
+    }
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "bakery": "Dazzle Frosting Studio"}
+    return {
+        "status": "ok",
+        "bakery": "Dazzle Frosting Studio",
+        "gemini_key_set": bool(GEMINI_API_KEY),
+        "whatsapp_configured": bool(WA_ACCESS_TOKEN and WA_PHONE_NUMBER_ID),
+    }
 
 
 @app.post("/chat")
 def chat(req: ChatRequest):
-    reply = generate_order_reply(req.session_id, req.message)
-    return {"reply": reply}
+    try:
+        reply = generate_order_reply(req.session_id, req.message)
+        return {"reply": reply}
+    except Exception as e:
+        print("Chat error:", repr(e))
+        return {"reply": f"Backend error: {e}"}
 
 
 @app.get("/webhook")
@@ -88,13 +113,16 @@ def verify_webhook(
 
 @app.post("/webhook")
 def whatsapp_webhook(request_body: dict):
-    for entry in request_body.get("entry", []):
-        for change in entry.get("changes", []):
-            value = change.get("value", {})
-            for message in value.get("messages", []):
-                if message.get("type") == "text":
-                    sender = message["from"]
-                    user_text = message["text"]["body"]
-                    reply_text = generate_order_reply(sender, user_text)
-                    send_whatsapp_message(sender, reply_text)
+    try:
+        for entry in request_body.get("entry", []):
+            for change in entry.get("changes", []):
+                value = change.get("value", {})
+                for message in value.get("messages", []):
+                    if message.get("type") == "text":
+                        sender = message["from"]
+                        user_text = message["text"]["body"]
+                        reply_text = generate_order_reply(sender, user_text)
+                        send_whatsapp_message(sender, reply_text)
+    except Exception as e:
+        print("Webhook error:", repr(e))
     return {"status": "ok"}
