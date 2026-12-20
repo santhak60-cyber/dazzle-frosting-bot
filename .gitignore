@@ -1,0 +1,4 @@
+﻿.env
+orders_log.jsonl
+__pycache__/
+*.pyc
